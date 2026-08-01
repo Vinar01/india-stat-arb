@@ -1,0 +1,11 @@
+{
+  "n_regime_states": 4,
+  "regime_bic": -6753.588295084651,
+  "meta_cv_auc": 0.4948288956546486,
+  "n_training_instances": 1532,
+  "n_test_instances": 2042,
+  "test_period": [
+    "2020-01-01",
+    "2024-12-31"
+  ]
+}

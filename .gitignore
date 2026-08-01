@@ -1,0 +1,29 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+data/raw/
+data/processed/
+
+# Result artefacts are committed so the reported numbers can be inspected
+# without re-running the pipeline, but the per-trade exit logs are noise.
+results/exits_*.csv
+results/daily_returns.csv
+
+cpp_engine/build/
+*.so
+*.dylib
+*.o
+
+.DS_Store
+report/*.aux
+report/*.log
+report/*.out
+report/*.bbl
+report/*.blg
+
+# Requires the `workflow` PAT scope to push; add back via GitHub's web UI
+# or re-include once the token has that scope.
+.github/workflows/

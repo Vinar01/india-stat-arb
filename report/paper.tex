@@ -1,0 +1,238 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+
+\title{Statistical Arbitrage on Indian Equities:\\
+Ornstein--Uhlenbeck Residuals, Kalman-Filtered Cointegration,\\
+and Regime-Conditioned Meta-Labelling}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We construct and evaluate a statistical arbitrage strategy on the NIFTY~500
+universe over 2010--2024. Two signal families are combined: factor-residual mean
+reversion, formalised as an Ornstein--Uhlenbeck stochastic differential equation
+with closed-form half-life and equilibrium dispersion; and cointegrated pairs
+whose hedge ratios are tracked by a Kalman filter with the state-noise variance
+calibrated by maximum likelihood. Candidate trades from both families are
+filtered by a gradient-boosted meta-labelling classifier conditioned on
+market-regime probabilities inferred from a Gaussian hidden Markov model, using
+strictly causal (filtered, never smoothed) posteriors. Portfolio construction
+separates \emph{shape} --- a dollar- and sector-neutral convex program --- from
+\emph{scale} --- an exponentially weighted volatility target. Execution costs are
+modelled to Indian market microstructure, including the asymmetry between
+delivery-based long positions and single-stock-futures short positions.
+Results are reported with deflated Sharpe ratios and stationary block-bootstrap
+confidence intervals, and every component is ablated individually.
+\end{abstract}
+
+\section{Introduction}
+
+% Motivation: why statistical arbitrage, why India, what is contributed.
+% Key framing: the contribution is methodological discipline, not a novel
+% predictor. Emphasise that each component is falsifiable via ablation.
+
+\section{Data}
+
+\subsection{Universe and sources}
+
+% NIFTY 500 constituents, F&O-eligible subset for shortability, India VIX,
+% NIFTY 500 index for the trading calendar. State the survivorship caveat here
+% rather than burying it in the conclusion.
+
+\subsection{Cleaning and corporate actions}
+
+% Split-artefact detection, gap policy, eligibility mask construction.
+
+\begin{table}[h]
+\centering
+\caption{Universe summary statistics.}
+\begin{tabular}{lr}
+\toprule
+Quantity & Value \\
+\midrule
+Names in universe & \textit{TBD} \\
+F\&O-eligible (shortable) & \textit{TBD} \\
+Trading days & \textit{TBD} \\
+Sample period & 2010--2024 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Methodology}
+
+\subsection{Factor model and residual extraction}
+
+Returns are projected onto rolling principal components. The number of retained
+factors is selected per window by the Marchenko--Pastur bound: for a $T \times N$
+panel of standardised returns, eigenvalues of the correlation matrix exceeding
+\begin{equation}
+\lambda_{+} = \left(1 + \sqrt{N/T}\right)^{2}
+\end{equation}
+cannot be attributed to sampling noise alone. This makes the factor count a
+derived quantity rather than a tuned hyperparameter.
+
+\subsection{Ornstein--Uhlenbeck residual dynamics}
+
+The cumulative idiosyncratic residual $X_t$ is modelled as
+\begin{equation}
+dX_t = \kappa\left(\mu - X_t\right)dt + \sigma\, dW_t .
+\end{equation}
+The transition density of this process is available in closed form, so the
+discretely sampled process is \emph{exactly} an AR(1),
+\begin{equation}
+X_{t+\Delta t} = a + b X_t + \varepsilon_t, \qquad
+b = e^{-\kappa \Delta t}, \quad a = \mu(1-b),
+\end{equation}
+with $\operatorname{Var}(\varepsilon) = \sigma^{2}(1-b^{2})/(2\kappa)$.
+Estimating $(a,b)$ by ordinary least squares and inverting gives
+\begin{equation}
+\hat\kappa = -\frac{\ln \hat b}{\Delta t}, \qquad
+\hat\mu = \frac{\hat a}{1 - \hat b}, \qquad
+\hat\sigma = \sqrt{\frac{2\hat\kappa \operatorname{Var}(\hat\varepsilon)}{1 - \hat b^{2}}} .
+\end{equation}
+The half-life and stationary dispersion then follow analytically,
+\begin{equation}
+t_{1/2} = \frac{\ln 2}{\kappa}, \qquad
+\sigma_{\mathrm{eq}} = \frac{\sigma}{\sqrt{2\kappa}},
+\end{equation}
+and the trading signal is $s_t = (X_t - \mu)/\sigma_{\mathrm{eq}}$.
+
+\paragraph{The unit-root gate.} A positive $\hat\kappa$ is not evidence of mean
+reversion. In finite samples a driftless random walk fits an AR(1) with
+$\hat b$ marginally below unity, which mechanically yields $\hat\kappa > 0$; in
+our tests such a fit attains $R^{2} > 0.99$ while describing a process with no
+mean reversion whatsoever. Every residual is therefore required to reject a
+Dickey--Fuller unit-root null before generating a signal. Since the model is an
+AR(1) by construction, the unaugmented Dickey--Fuller specification is correctly
+specified and no lag selection is required.
+
+\subsection{Cointegrated pairs with time-varying hedge ratios}
+
+Pairs are pre-screened by the normalised-price distance of
+\citet{gatev2006pairs}, then tested for cointegration by the two-step
+\citet{engle1987cointegration} procedure, with Benjamini--Hochberg false
+discovery rate control applied at the \emph{selection} stage.
+
+\paragraph{Why distance rather than return correlation.} These criteria select
+different pairs, and correlation selects the wrong ones: cointegration is a
+statement about co-movement in \emph{levels}, whereas return correlation is a
+statement about contemporaneous increments. In our universe the pair with the
+highest return correlation ($r = 0.84$) has an Engle--Granger $p$-value of
+$0.80$; the two names move together daily while their price levels diverge
+without bound.
+
+The hedge ratio is then modelled as a latent state,
+\begin{align}
+\beta_t &= \beta_{t-1} + w_t, & w_t &\sim \mathcal{N}(0, Q), \\
+y_t &= \beta_t x_t + v_t, & v_t &\sim \mathcal{N}(0, R),
+\end{align}
+and estimated by the Kalman recursion. $R$ is warm-started from the
+formation-window residual variance; $Q$ is the single free parameter and is
+selected by maximising the prediction-error-decomposition likelihood
+\begin{equation}
+\ell(Q) = -\tfrac{1}{2}\sum_{t}\left[\ln 2\pi + \ln F_t + e_t^{2}/F_t\right]
+\end{equation}
+on training data only. The trading signal is the standardised innovation
+$z_t = e_t/\sqrt{F_t}$, which is $\mathcal{N}(0,1)$ under the model and hence
+directly comparable to the OU $s$-score.
+
+\subsection{Regime detection}
+
+A Gaussian hidden Markov model is fitted to the bivariate observation
+$(r^{\mathrm{mkt}}_t, \mathrm{VIX}_t)$, with the state count chosen by BIC among
+converged EM runs. Only the causally \emph{filtered} posterior
+$P(s_t \mid y_{1:t})$ is used downstream. The smoothed posterior
+$P(s_t \mid y_{1:T})$ conditions on the entire sample, including the future, and
+its use as a trading feature constitutes lookahead.
+
+\subsection{Meta-labelling}
+
+Following \citet{lopezdeprado2018}, a gradient-boosted classifier predicts
+whether a given signal instance will converge, using triple-barrier labels and
+purged, embargoed walk-forward cross-validation. The primary models determine
+direction; the meta-model determines participation and conviction.
+
+\subsection{Portfolio construction and costs}
+
+% Shape/scale separation, the convex program, EWMA vol targeting, and the
+% India-specific cost model (delivery STT vs futures STT asymmetry, lot sizes).
+
+\section{Results}
+
+\begin{table}[h]
+\centering
+\caption{Out-of-sample performance, net of modelled costs.}
+\begin{tabular}{lrrrrrr}
+\toprule
+Variant & Ann.\ return & Ann.\ vol & Sharpe & Max DD & CVaR$_{5\%}$ & DSR \\
+\midrule
+Full model & \textit{TBD} & & & & & \\
+No meta-labelling & & & & & & \\
+No vol targeting & & & & & & \\
+OU only & & & & & & \\
+Pairs only & & & & & & \\
+Equal-weight benchmark & & & & & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Ablations}
+
+% What each component contributes, with bootstrap CIs on the differences.
+% Report honestly if a component does not help.
+
+\subsection{Event studies}
+
+% Demonetisation, IL&FS, COVID, Adani-Hindenburg, 2024 election.
+% Adani is the sharpest case: a permanently broken cointegrating relationship
+% rather than a stretched one.
+
+\section{Limitations}
+
+% Survivorship bias (largest), point-in-time F&O eligibility, data quality,
+% post-hoc lot rounding, modelled rather than measured costs, daily close only,
+% DSR trial-count convention.
+
+\section{Conclusion}
+
+\bibliographystyle{plainnat}
+\begin{thebibliography}{9}
+
+\bibitem[Avellaneda and Lee(2010)]{avellaneda2010statistical}
+Avellaneda, M. and Lee, J.-H. (2010). Statistical arbitrage in the US equities
+market. \textit{Quantitative Finance}, 10(7):761--782.
+
+\bibitem[Bailey and L\'opez de Prado(2014)]{bailey2014deflated}
+Bailey, D. H. and L\'opez de Prado, M. (2014). The deflated Sharpe ratio.
+\textit{Journal of Portfolio Management}, 40(5):94--107.
+
+\bibitem[Engle and Granger(1987)]{engle1987cointegration}
+Engle, R. F. and Granger, C. W. J. (1987). Co-integration and error correction.
+\textit{Econometrica}, 55(2):251--276.
+
+\bibitem[Gatev et al.(2006)]{gatev2006pairs}
+Gatev, E., Goetzmann, W. N., and Rouwenhorst, K. G. (2006). Pairs trading:
+performance of a relative-value arbitrage rule. \textit{Review of Financial
+Studies}, 19(3):797--827.
+
+\bibitem[L\'opez de Prado(2018)]{lopezdeprado2018}
+L\'opez de Prado, M. (2018). \textit{Advances in Financial Machine Learning}.
+Wiley.
+
+\bibitem[Politis and Romano(1994)]{politis1994stationary}
+Politis, D. N. and Romano, J. P. (1994). The stationary bootstrap.
+\textit{Journal of the American Statistical Association}, 89(428):1303--1313.
+
+\end{thebibliography}
+
+\end{document}

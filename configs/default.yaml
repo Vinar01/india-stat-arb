@@ -1,0 +1,150 @@
+# Indian Equities Statistical Arbitrage — master configuration.
+#
+# Every numeric parameter below is either (a) fixed by regulation/exchange rules,
+# (b) a documented convention from the literature, or (c) estimated from data at
+# runtime. Nothing here is hand-tuned on the out-of-sample test period.
+
+universe:
+  index: NIFTY500
+  # Fallback when point-in-time constituent history is unavailable. When true, the
+  # backtest is survivorship-biased and the report must say so explicitly.
+  allow_current_constituents_fallback: true
+  min_history_days: 756          # 3y of daily bars before a name is eligible
+  # Rs 5 crore/day median turnover, liquidity floor.
+  # Written in full: YAML 1.1 parses unsigned-exponent forms like `5.0e7` as a string.
+  min_median_turnover_inr: 50000000.0
+
+periods:
+  # Splits are chosen so each contains at least one distinct macro stress event.
+  train:      {start: "2010-01-01", end: "2017-12-31"}  # incl. 2013 taper tantrum
+  validation: {start: "2018-01-01", end: "2019-12-31"}  # incl. 2018 IL&FS/NBFC crisis
+  test:       {start: "2020-01-01", end: "2024-12-31"}  # COVID, 2022 FII outflow, Adani, 2024 election
+
+factors:
+  method: pca                 # {pca, sector_index}
+  # Factor count is chosen per-window by the Marchenko-Pastur bound: eigenvalues
+  # above (1 + sqrt(N/T))^2 exceed what pure noise can produce. Derived, not tuned.
+  n_component_candidates: [3, 4, 5, 6, 7, 8, 10]
+  lookback_days: 252          # 1 trading year, standard Avellaneda-Lee formation window
+  min_r_squared: 0.10         # residual is only meaningful if factors explain something
+
+ou_signal:
+  # Ornstein-Uhlenbeck: dX = kappa(mu - X)dt + sigma dW, fitted via the exact
+  # AR(1) transition (b = exp(-kappa*dt)), not an Euler approximation.
+  estimation_window: 252
+  # Half-life = ln(2)/kappa. Bounds are a tradeable-horizon filter, not a fit
+  # parameter: below 5d costs dominate, above 60d capital is tied up too long.
+  min_half_life_days: 5.0
+  max_half_life_days: 60.0
+  # Dickey-Fuller significance level for rejecting the unit-root null. Without this
+  # gate a random walk fits AR(1) with b just under 1 and produces a spurious
+  # positive kappa, so a positive kappa alone is not evidence of mean reversion.
+  df_alpha: 0.05
+  entry_threshold: 1.25       # Avellaneda-Lee (2010) convention
+  exit_threshold: 0.50
+  stop_threshold: 3.00        # |s| beyond this is treated as regime break, not reversion
+  max_holding_days: 60
+
+pairs_signal:
+  formation_window: 252
+  # Pairs are re-selected monthly, not weekly: the formation window barely changes
+  # week to week, so re-running selection every rebalance costs a lot and adds
+  # nothing. Signals are still computed every rebalance on the standing pair list.
+  reselection_frequency_days: 21
+  # Stage 1 (cheap, O(n^2)): normalised-price-distance pre-screen, per Gatev,
+  # Goetzmann & Rouwenhorst (2006). Distance targets co-movement in *levels*,
+  # which is what cointegration means; return correlation does not. On this
+  # universe the top return-correlation pair has an EG p-value of 0.80.
+  prescreen_top_n: 2000
+  engle_granger_alpha: 0.05
+  fdr_method: benjamini_hochberg   # multiple-testing correction at SELECTION stage
+  same_sector_only: false          # cross-sector pairs allowed; sector is a meta-model feature
+  kalman:
+    # beta_t = beta_{t-1} + w_t,  w ~ N(0,Q);  Y_t = beta_t X_t + v_t,  v ~ N(0,R)
+    # R warm-started from formation-window OLS residual variance.
+    # Q calibrated by maximising the prediction-error-decomposition likelihood on TRAIN only.
+    calibrate_q_on: train
+    q_search_log10_range: [-9.0, -3.0]
+    q_search_points: 25
+  entry_threshold: 2.00       # standardised innovation e_t/sqrt(F_t)
+  exit_threshold: 0.50
+  stop_threshold: 4.00
+  max_holding_days: 60
+
+regime_hmm:
+  # Gaussian HMM on [NIFTY500 return, India VIX level]. State count chosen by BIC.
+  observations: [market_return, india_vix]
+  candidate_states: [2, 3, 4]
+  selection_criterion: bic
+  covariance_type: full
+  n_iter: 200
+  random_state: 42            # determinism: EM is seed-dependent
+  # Only causally FILTERED posteriors P(s_t | y_1..t) are ever used downstream.
+  # Smoothed posteriors would leak future information and are forbidden in inference.
+  use_filtered_only: true
+  refit_frequency_days: 252
+
+meta_label:
+  model: lightgbm
+  # Triple-barrier labelling (Lopez de Prado): profit-take / stop-loss / time barrier.
+  # Barriers expressed in units of the signal's own equilibrium sigma, so they adapt
+  # per instance rather than being a fixed rupee/percent amount.
+  profit_take_sigma: 1.0
+  stop_loss_sigma: 2.0
+  purge_days: 10              # >= max label horizon overlap, prevents train/test leakage
+  embargo_days: 5             # guards against serial correlation across the split boundary
+  n_cv_splits: 5
+  params:
+    objective: binary
+    n_estimators: 400
+    learning_rate: 0.05
+    num_leaves: 31
+    min_child_samples: 100    # high, to resist overfitting on noisy financial labels
+    subsample: 0.8
+    colsample_bytree: 0.8
+    reg_lambda: 1.0
+    random_state: 42
+    n_jobs: -1
+  min_confidence: 0.55        # below this the meta-model vetoes the trade
+
+portfolio:
+  rebalance_frequency_days: 5      # weekly
+  max_position_weight: 0.05        # 5% gross per name, concentration limit
+  max_sector_net_exposure: 0.10    # sector-neutrality tolerance band
+  max_net_exposure: 0.05           # dollar-neutrality tolerance band
+  # L1 penalty on deviation from current weights, in the same units as alpha.
+  # Without it the optimiser rewrites the book every rebalance chasing covariance
+  # noise, generating turnover that carries no view. Set to the round-trip cost
+  # in alpha units, so a trade is only made when the edge exceeds what it costs.
+  turnover_penalty: 0.15
+  target_annual_vol: 0.10          # 10% annualised, scale layer target
+  max_gross_leverage: 2.0          # cap so vol-targeting cannot blow up in calm regimes
+  ewma_lambda: 0.94                # RiskMetrics convention for daily data
+  vol_floor: 0.02                  # prevents divide-by-near-zero in leverage scaling
+
+costs:
+  # Statutory rates, effective Oct 2024. These are regulation, not assumptions.
+  stt_delivery_buy_bps: 10.0       # 0.10%
+  stt_delivery_sell_bps: 10.0      # 0.10%
+  stt_futures_sell_bps: 2.0        # 0.02% sell-side only
+  exchange_txn_charge_bps: 0.325
+  stamp_duty_buy_bps: 1.5
+  gst_on_charges_pct: 18.0
+  brokerage_bps: 3.0
+  slippage_bps: 5.0
+  # Square-root market impact: impact = coef * sigma * sqrt(order/ADV)
+  impact_coefficient: 0.10
+  futures_roll_cost_bps: 5.0       # short leg rolled monthly via single-stock futures
+
+backtest:
+  initial_capital_inr: 100000000.0 # Rs 10 crore
+  trading_days_per_year: 252
+  risk_free_rate_annual: 0.06      # ~India 10y average over sample; used for Sharpe
+  bootstrap_iterations: 2000
+  bootstrap_block_size: 21         # ~1 month, preserves autocorrelation in returns
+  random_state: 42
+
+paths:
+  raw_data: data/raw
+  processed_data: data/processed
+  results: results
