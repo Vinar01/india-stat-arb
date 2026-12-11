@@ -32,4 +32,4 @@ jobs:
       # No network access in CI, so the data pipeline is not exercised here.
       # Every test uses synthetic data with known ground truth by design.
       - name: Run tests
-        run: pytest tests/ -q
+        run: python -m pytest tests/ -q

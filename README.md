@@ -24,7 +24,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 make -C cpp_engine
-pytest tests/ -q
+python -m pytest tests/ -q
 python -m src.run_backtest --quickstart
 ```
 
