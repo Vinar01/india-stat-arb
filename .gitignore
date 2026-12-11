@@ -24,6 +24,8 @@ report/*.out
 report/*.bbl
 report/*.blg
 
-# Requires the `workflow` PAT scope to push; add back via GitHub's web UI
-# or re-include once the token has that scope.
-.github/workflows/
+
+# Local environment files
+.env
+.env.*
+!.env.example

@@ -178,4 +178,4 @@ def smoothed_state_probabilities(regime: RegimeModel,
 def _logsumexp(array: np.ndarray, axis: int | None = None) -> np.ndarray:
     maximum = np.max(array, axis=axis, keepdims=True)
     result = maximum + np.log(np.sum(np.exp(array - maximum), axis=axis, keepdims=True))
-    return np.squeeze(result, axis=axis) if axis is not None else float(result)
+    return np.squeeze(result, axis=axis) if axis is not None else float(result.item())
