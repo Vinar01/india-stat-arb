@@ -11,6 +11,20 @@ A market-neutral equity backtesting engine for Indian equities, combining statis
 - Multithreaded C++ pair screening with a Python verification harness.
 - Tests for estimators, causality, portfolio accounting, and screening consistency.
 
+## How it fits together
+
+A data layer builds cached market panels, followed by rolling factor estimation and signal generation. The OU path models factor-residual mean reversion; the pair path screens candidates and maintains a changing hedge ratio. Regime features and meta-labeling decide which signal instances enter the portfolio process.
+
+Portfolio construction separates position shape from volatility scaling. An explicit position lifecycle controls entries, convergence exits, stops, and holding limits, while the backtest applies timing and cost conventions consistently. The C++ component accelerates screening through a standalone executable; its Python harness checks agreement before timing it.
+
+| Location | Responsibility |
+|---|---|
+| `src/data`, `src/factors` | Market panels and factor estimation |
+| `src/signals`, `src/meta_label` | Signals, regimes, labels, and trade selection |
+| `src/portfolio`, `src/backtest` | Positions, constraints, execution, and accounting |
+| `cpp_engine` | Screening implementation and verification harness |
+| `tests` | Numerical, causality, and integration checks |
+
 ## Stack
 
 Python, C++17, NumPy, pandas, SciPy, statsmodels, scikit-learn, hmmlearn, LightGBM, CVXPY, and pytest.
